@@ -24,6 +24,7 @@ import tools.jackson.databind.node.ObjectNode;
 import tools.jackson.databind.ser.bean.BeanSerializerBase;
 import tools.jackson.databind.ser.bean.UnwrappingBeanPropertyWriter;
 import tools.jackson.databind.ser.impl.PropertySerializerMap;
+import tools.jackson.databind.ser.std.NullSerializer;
 import tools.jackson.databind.util.Annotations;
 import tools.jackson.databind.util.ClassUtil;
 import tools.jackson.databind.util.NameTransformer;
@@ -616,6 +617,26 @@ public class BeanPropertyWriter
 
     public boolean willSuppressNulls() {
         return _suppressNulls;
+    }
+
+    /**
+     * Whether this writer has a resolved value serializer and requires no
+     * per-value suppression, type id or view switch. For nullable members the
+     * writer must also emit an ordinary JSON null. Modules may use this when
+     * specializing a known writer; they must still honor the actual value
+     * serializer, self references, and any enclosing filter or active view.
+     * Recheck after assigning a value, type or null serializer.
+     *
+     * @since 3.4
+     */
+    public final boolean hasSimpleValueHandling() {
+        if (_serializer == null || _typeSerializer != null || _applyView != null
+                || _suppressableValue != null || _member == null) {
+            return false;
+        }
+        return _member.getRawType().isPrimitive()
+                || (!_suppressNulls && _nullSerializer != null
+                        && _nullSerializer.getClass() == NullSerializer.class);
     }
 
     /**

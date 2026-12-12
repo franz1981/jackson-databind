@@ -1,9 +1,12 @@
 package tools.jackson.databind.ser;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.fasterxml.jackson.annotation.JsonApplyView;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
@@ -11,7 +14,7 @@ import tools.jackson.databind.*;
 import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.databind.testutil.DatabindTestUtil;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 
 // Tests for overriding BeanPropertyWriter._getValue
 public class BeanPropertyWriterGetValueTest extends DatabindTestUtil
@@ -88,6 +91,39 @@ public class BeanPropertyWriterGetValueTest extends DatabindTestUtil
         assertEquals("y", modifier.writer.get(bean));
         assertEquals(0, bean.hookCalls);
         assertEquals(1, bean.getterCalls);
+    }
+
+    static class Scalars {
+        public int number = 1;
+
+        @JsonApplyView(String.class)
+        public int viewed = 2;
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String optional;
+    }
+
+    @Test
+    public void simpleValueHandlingRequiresResolvedOrdinaryOutput() {
+        Map<String, BeanPropertyWriter> writers = new HashMap<>();
+        ValueSerializerModifier capture = new ValueSerializerModifier() {
+            @Override
+            public List<BeanPropertyWriter> changeProperties(SerializationConfig config,
+                    BeanDescription.Supplier desc, List<BeanPropertyWriter> props) {
+                for (BeanPropertyWriter writer : props) {
+                    writers.put(writer.getName(), writer);
+                }
+                assertFalse(writers.get("number").hasSimpleValueHandling());
+                return props;
+            }
+        };
+        ObjectMapper mapper = jsonMapperBuilder()
+                .addModule(new SimpleModule().setSerializerModifier(capture))
+                .build();
+        mapper.writeValueAsString(new Scalars());
+        assertTrue(writers.get("number").hasSimpleValueHandling());
+        assertFalse(writers.get("viewed").hasSimpleValueHandling());
+        assertFalse(writers.get("optional").hasSimpleValueHandling());
     }
 
     private void assertWritten(JsonFormat.Shape shape, String value, String expected) {
