@@ -20,7 +20,8 @@ import static java.lang.invoke.MethodType.methodType;
 /**
  * This concrete sub-class implements property that is set
  * using a {@link MethodHandle} to the setter, which is either
- * a setter method or a field setter.
+ * a setter method or a field setter; or, optionally, using
+ * a {@link ValueSetter} (see {@link #withValueSetter}).
  */
 public final class MethodProperty
     extends SettableBeanProperty
@@ -46,6 +47,14 @@ public final class MethodProperty
 
     protected final boolean _skipNulls;
 
+    /**
+     * Optional alternative to {@link #_setter} and {@link #_setterReturn}
+     * for assigning value; {@code null} if none.
+     *
+     * @since 3.4
+     */
+    private final ValueSetter _valueSetter;
+
     public MethodProperty(BeanPropertyDefinition propDef,
             JavaType type, TypeDeserializer typeDeser,
             Annotations contextAnnotations, AnnotatedMember annotated)
@@ -53,6 +62,7 @@ public final class MethodProperty
         super(propDef, type, typeDeser, contextAnnotations);
         _annotated = annotated;
         _skipNulls = NullsConstantProvider.isSkipper(_nullProvider);
+        _valueSetter = null;
     }
 
     protected MethodProperty(MethodProperty src, ValueDeserializer<?> deser,
@@ -63,6 +73,7 @@ public final class MethodProperty
         _setter = src._setter;
         _setterReturn = src._setterReturn;
         _skipNulls = NullsConstantProvider.isSkipper(nva);
+        _valueSetter = src._valueSetter;
     }
 
     protected MethodProperty(MethodProperty src, PropertyName newName) {
@@ -71,6 +82,17 @@ public final class MethodProperty
         _setter = src._setter;
         _setterReturn = src._setterReturn;
         _skipNulls = src._skipNulls;
+        _valueSetter = src._valueSetter;
+    }
+
+    // @since 3.4
+    private MethodProperty(MethodProperty src, ValueSetter valueSetter) {
+        super(src);
+        _annotated = src._annotated;
+        _setter = src._setter;
+        _setterReturn = src._setterReturn;
+        _skipNulls = src._skipNulls;
+        _valueSetter = valueSetter;
     }
 
     @Override
@@ -91,6 +113,39 @@ public final class MethodProperty
     @Override
     public SettableBeanProperty withNullProvider(NullValueProvider nva) {
         return new MethodProperty(this, _valueDeserializer, nva);
+    }
+
+    /**
+     * Fluent factory method for constructing a property that assigns values
+     * using given {@link ValueSetter} instead of the default
+     * {@link MethodHandle}-based access; all other handling (of nulls,
+     * deserialization, failures) remains as is. Copies made of the returned
+     * property (with different name, value deserializer or null provider)
+     * retain the setter.
+     *<p>
+     * Only supported for fields and {@code void} setter methods, since
+     * {@link ValueSetter} returns no result to use for "set-and-return" calls
+     * (as needed by Builders).
+     *
+     * @param valueSetter Setter to use; or {@code null} for the default access
+     *
+     * @return Property that uses given setter: {@code this} if it already does
+     *
+     * @throws IllegalArgumentException if this property is set using
+     *    a non-{@code void} method
+     *
+     * @since 3.4
+     */
+    public MethodProperty withValueSetter(ValueSetter valueSetter) {
+        if (_valueSetter == valueSetter) {
+            return this;
+        }
+        if ((valueSetter != null) && (_annotated instanceof AnnotatedMethod am)
+                && (am.getRawReturnType() != Void.TYPE)) {
+            throw new IllegalArgumentException("Cannot use `ValueSetter` for "+this
+                    +": setter method "+am.getFullName()+" is not `void`");
+        }
+        return new MethodProperty(this, valueSetter);
     }
 
     @Override
@@ -141,7 +196,9 @@ public final class MethodProperty
             value = _valueDeserializer.deserializeWithType(p, ctxt, _valueTypeDeserializer);
         }
         try {
-            _setterHandle().invokeExact(instance, value);
+            if ((_valueSetter == null) || !_valueSetter.trySet(instance, value)) {
+                _setterHandle().invokeExact(instance, value);
+            }
         } catch (Throwable e) {
             _throwAsJacksonE(p, e, value);
         }
@@ -170,6 +227,9 @@ public final class MethodProperty
             value = _valueDeserializer.deserializeWithType(p, ctxt, _valueTypeDeserializer);
         }
         try {
+            if ((_valueSetter != null) && _valueSetter.trySet(instance, value)) {
+                return instance;
+            }
             Object result = _setterReturnHandle().invokeExact(instance, value);
             return (result == null) ? instance : result;
         } catch (Throwable e) {
@@ -188,7 +248,9 @@ public final class MethodProperty
             }
         }
         try {
-            _setterHandle().invokeExact(instance, value);
+            if ((_valueSetter == null) || !_valueSetter.trySet(instance, value)) {
+                _setterHandle().invokeExact(instance, value);
+            }
         } catch (Throwable e) {
             _throwAsJacksonE(ctxt.getParser(), e, value);
         }
@@ -204,6 +266,9 @@ public final class MethodProperty
             }
         }
         try {
+            if ((_valueSetter != null) && _valueSetter.trySet(instance, value)) {
+                return instance;
+            }
             Object result = _setterReturnHandle().invokeExact(instance, value);
             return (result == null) ? instance : result;
         } catch (Throwable e) {
@@ -246,5 +311,42 @@ public final class MethodProperty
         }
         AnnotatedField af = (AnnotatedField) _annotated;
         return MethodHandles.lookup().unreflectSetter(af.getAnnotated());
+    }
+
+    /*
+    /**********************************************************
+    /* Helper types
+    /**********************************************************
+     */
+
+    /**
+     * Alternative to the default access for assigning property value,
+     * such as code generated for the field or setter method.
+     *
+     * @see MethodProperty#withValueSetter
+     *
+     * @since 3.4
+     */
+    @FunctionalInterface
+    public interface ValueSetter
+    {
+        /**
+         * Method called to assign the value the default access would assign:
+         * after deserialization and null handling (skipping, replacement), so
+         * value may be {@code null} (and is boxed for primitive types).
+         *<p>
+         * If value cannot be assigned (for example, bean or value is not of
+         * the expected type), method must return {@code false} before any
+         * side effects: default access is then used instead, to assign the
+         * value or report the problem.
+         * Anything thrown is handled like an exception thrown by the setter
+         * itself (default access is not tried).
+         *
+         * @param bean Bean instance to assign value to
+         * @param value Value to assign
+         *
+         * @return {@code true} if value was assigned; {@code false} if not
+         */
+        boolean trySet(Object bean, Object value) throws Throwable;
     }
 }
