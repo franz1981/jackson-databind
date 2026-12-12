@@ -601,7 +601,7 @@ public class BeanPropertyWriter
     public void serializeAsProperty(Object bean, JsonGenerator g, SerializationContext ctxt)
         throws Exception
     {
-        final Object value = get(bean);
+        final Object value = _getValue(bean);
 
         // Null handling is bit different, check that first
         if (value == null) {
@@ -674,7 +674,7 @@ public class BeanPropertyWriter
     public void serializeAsElement(Object bean, JsonGenerator g, SerializationContext ctxt)
         throws Exception
     {
-        final Object value = get(bean);
+        final Object value = _getValue(bean);
         if (value == null) { // nulls need specialized handling
             if (_nullSerializer != null) {
                 _nullSerializer.serialize(null, g, ctxt);
@@ -784,6 +784,8 @@ public class BeanPropertyWriter
     /**
      * Method that can be used to access value of the property this Object
      * describes, from given bean instance.
+     * Reads the underlying member directly: not affected by overrides
+     * of {@link #_getValue}.
      */
     public final Object get(Object bean) throws Exception {
         try {
@@ -791,6 +793,25 @@ public class BeanPropertyWriter
         } catch (Throwable e) {
             throw sneakyThrow(e);
         }
+    }
+
+    /**
+     * Method called by {@link #serializeAsProperty} and {@link #serializeAsElement}
+     * to read the value to serialize, once per call, before null handling,
+     * value suppression, serializer lookup and self-reference checks.
+     * Default implementation calls {@link #get}; sub-classes may override it to
+     * use another accessor (such as generated code), which must return the same
+     * value.
+     *<p>
+     * NOTE: copies made by {@link #rename} (for unwrapped beans with a name
+     * prefix or suffix) need {@link #_new} to be overridden, as for any
+     * sub-class; {@link #unwrappingWriter} returns a plain
+     * {@link UnwrappingBeanPropertyWriter}, which does not retain the override.
+     *
+     * @since 3.4
+     */
+    protected Object _getValue(Object bean) throws Exception {
+        return get(bean);
     }
 
     /**

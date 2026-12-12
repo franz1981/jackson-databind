@@ -81,7 +81,7 @@ public class UnwrappingBeanPropertyWriter
     public void serializeAsProperty(Object bean, JsonGenerator gen, SerializationContext prov)
         throws Exception
     {
-        final Object value = get(bean);
+        final Object value = _getValue(bean);
         if (value == null) {
             // Hmmh. I assume we MUST pretty much suppress nulls, since we
             // can't really unwrap them...
