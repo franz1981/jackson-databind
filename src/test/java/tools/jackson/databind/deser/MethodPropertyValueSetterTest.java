@@ -102,7 +102,7 @@ public class MethodPropertyValueSetterTest extends DatabindTestUtil
                 if (prop instanceof MethodProperty mp) {
                     try {
                         builder.addOrReplaceProperty(mp.withValueSetter(
-                                (bean, value) -> trySet(mp, bean, value)), true);
+                                (ctxt, bean, value) -> trySet(mp, bean, value)), true);
                     } catch (IllegalArgumentException e) {
                         rejected.add(mp.getName());
                     }

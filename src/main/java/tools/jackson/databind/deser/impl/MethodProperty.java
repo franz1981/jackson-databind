@@ -116,6 +116,16 @@ public final class MethodProperty
     }
 
     /**
+     * Whether another component supplies the assignment for this property.
+     * Optimizers must honor that assignment when accessing the bean.
+     *
+     * @since 3.4
+     */
+    public boolean hasValueSetter() {
+        return _valueSetter != null;
+    }
+
+    /**
      * Fluent factory method for constructing a property that assigns values
      * using given {@link ValueSetter} instead of the default
      * {@link MethodHandle}-based access; all other handling (of nulls,
@@ -196,7 +206,7 @@ public final class MethodProperty
             value = _valueDeserializer.deserializeWithType(p, ctxt, _valueTypeDeserializer);
         }
         try {
-            if ((_valueSetter == null) || !_valueSetter.trySet(instance, value)) {
+            if ((_valueSetter == null) || !_valueSetter.trySet(ctxt, instance, value)) {
                 _setterHandle().invokeExact(instance, value);
             }
         } catch (Throwable e) {
@@ -227,7 +237,7 @@ public final class MethodProperty
             value = _valueDeserializer.deserializeWithType(p, ctxt, _valueTypeDeserializer);
         }
         try {
-            if ((_valueSetter != null) && _valueSetter.trySet(instance, value)) {
+            if ((_valueSetter != null) && _valueSetter.trySet(ctxt, instance, value)) {
                 return instance;
             }
             Object result = _setterReturnHandle().invokeExact(instance, value);
@@ -248,7 +258,7 @@ public final class MethodProperty
             }
         }
         try {
-            if ((_valueSetter == null) || !_valueSetter.trySet(instance, value)) {
+            if ((_valueSetter == null) || !_valueSetter.trySet(ctxt, instance, value)) {
                 _setterHandle().invokeExact(instance, value);
             }
         } catch (Throwable e) {
@@ -266,7 +276,7 @@ public final class MethodProperty
             }
         }
         try {
-            if ((_valueSetter != null) && _valueSetter.trySet(instance, value)) {
+            if ((_valueSetter != null) && _valueSetter.trySet(ctxt, instance, value)) {
                 return instance;
             }
             Object result = _setterReturnHandle().invokeExact(instance, value);
@@ -342,11 +352,12 @@ public final class MethodProperty
          * Anything thrown is handled like an exception thrown by the setter
          * itself (default access is not tried).
          *
+         * @param ctxt Context for the current deserialization
          * @param bean Bean instance to assign value to
          * @param value Value to assign
          *
          * @return {@code true} if value was assigned; {@code false} if not
          */
-        boolean trySet(Object bean, Object value) throws Throwable;
+        boolean trySet(DeserializationContext ctxt, Object bean, Object value) throws Throwable;
     }
 }
