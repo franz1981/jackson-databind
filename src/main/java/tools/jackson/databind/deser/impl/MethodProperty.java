@@ -24,7 +24,7 @@ import static java.lang.invoke.MethodType.methodType;
  * a setter method or a field setter; or, optionally, using
  * a {@link ValueSetter} (see {@link #withValueSetter}).
  */
-public final class MethodProperty
+public sealed class MethodProperty
     extends SettableBeanProperty
 {
     protected final AnnotatedMember _annotated;
@@ -40,14 +40,6 @@ public final class MethodProperty
 
     protected final boolean _skipNulls;
 
-    /**
-     * Optional alternative to {@link #_setter} and {@link #_setterReturn}
-     * for assigning value; {@code null} if none.
-     *
-     * @since 3.4
-     */
-    private final ValueSetter _valueSetter;
-
     public MethodProperty(BeanPropertyDefinition propDef,
             JavaType type, TypeDeserializer typeDeser,
             Annotations contextAnnotations, AnnotatedMember annotated)
@@ -55,7 +47,6 @@ public final class MethodProperty
         super(propDef, type, typeDeser, contextAnnotations);
         _annotated = annotated;
         _skipNulls = NullsConstantProvider.isSkipper(_nullProvider);
-        _valueSetter = null;
     }
 
     protected MethodProperty(MethodProperty src, ValueDeserializer<?> deser,
@@ -63,27 +54,46 @@ public final class MethodProperty
         super(src, deser, nva);
         _annotated = src._annotated;
         _skipNulls = NullsConstantProvider.isSkipper(nva);
-        _valueSetter = src._valueSetter;
     }
 
     protected MethodProperty(MethodProperty src, PropertyName newName) {
         super(src, newName);
         _annotated = src._annotated;
         _skipNulls = src._skipNulls;
-        _valueSetter = src._valueSetter;
     }
 
     // @since 3.4
-    private MethodProperty(MethodProperty src, ValueSetter valueSetter) {
+    private MethodProperty(MethodProperty src) {
         super(src);
         _annotated = src._annotated;
         _skipNulls = src._skipNulls;
-        _valueSetter = valueSetter;
+    }
+
+    // Keep ordinary properties free of callback state. Optimizers that recognize
+    // the exact MethodProperty class must delegate a bound assignment.
+    private static final class Bound extends MethodProperty {
+        private final ValueSetter setter;
+
+        Bound(MethodProperty src, ValueSetter setter) {
+            super(src);
+            this.setter = setter;
+        }
+
+        Bound(Bound src, PropertyName name) {
+            super(src, name);
+            setter = src.setter;
+        }
+
+        Bound(Bound src, ValueDeserializer<?> deser, NullValueProvider nulls) {
+            super(src, deser, nulls);
+            setter = src.setter;
+        }
     }
 
     @Override
     public SettableBeanProperty withName(PropertyName newName) {
-        return new MethodProperty(this, newName);
+        return this instanceof Bound b ? new Bound(b, newName)
+                : new MethodProperty(this, newName);
     }
 
     @Override
@@ -93,12 +103,14 @@ public final class MethodProperty
         }
         // 07-May-2019, tatu: As per [databind#2303], must keep VD/NVP in-sync if they were
         NullValueProvider nvp = (_valueDeserializer == _nullProvider) ? deser : _nullProvider;
-        return new MethodProperty(this, deser, nvp);
+        return this instanceof Bound b ? new Bound(b, deser, nvp)
+                : new MethodProperty(this, deser, nvp);
     }
 
     @Override
     public SettableBeanProperty withNullProvider(NullValueProvider nva) {
-        return new MethodProperty(this, _valueDeserializer, nva);
+        return this instanceof Bound b ? new Bound(b, _valueDeserializer, nva)
+                : new MethodProperty(this, _valueDeserializer, nva);
     }
 
     /**
@@ -108,7 +120,7 @@ public final class MethodProperty
      * @since 3.4
      */
     public boolean hasValueSetter() {
-        return _valueSetter != null;
+        return this instanceof Bound;
     }
 
     /**
@@ -133,7 +145,7 @@ public final class MethodProperty
      * @since 3.4
      */
     public MethodProperty withValueSetter(ValueSetter valueSetter) {
-        if (_valueSetter == valueSetter) {
+        if ((this instanceof Bound b ? b.setter : null) == valueSetter) {
             return this;
         }
         if ((valueSetter != null) && (_annotated instanceof AnnotatedMethod am)
@@ -141,7 +153,7 @@ public final class MethodProperty
             throw new IllegalArgumentException("Cannot use `ValueSetter` for "+this
                     +": setter method "+am.getFullName()+" is not `void`");
         }
-        return new MethodProperty(this, valueSetter);
+        return valueSetter == null ? new MethodProperty(this) : new Bound(this, valueSetter);
     }
 
     @Override
@@ -192,7 +204,7 @@ public final class MethodProperty
             value = _valueDeserializer.deserializeWithType(p, ctxt, _valueTypeDeserializer);
         }
         try {
-            if ((_valueSetter == null) || !_valueSetter.trySet(ctxt, instance, value)) {
+            if (!(this instanceof Bound b) || !b.setter.trySet(ctxt, instance, value)) {
                 _setter.get().invokeExact(instance, value);
             }
         } catch (Throwable e) {
@@ -223,7 +235,7 @@ public final class MethodProperty
             value = _valueDeserializer.deserializeWithType(p, ctxt, _valueTypeDeserializer);
         }
         try {
-            if ((_valueSetter != null) && _valueSetter.trySet(ctxt, instance, value)) {
+            if (this instanceof Bound b && b.setter.trySet(ctxt, instance, value)) {
                 return instance;
             }
             Object result = _setterReturn.get().invokeExact(instance, value);
@@ -244,7 +256,7 @@ public final class MethodProperty
             }
         }
         try {
-            if ((_valueSetter == null) || !_valueSetter.trySet(ctxt, instance, value)) {
+            if (!(this instanceof Bound b) || !b.setter.trySet(ctxt, instance, value)) {
                 _setter.get().invokeExact(instance, value);
             }
         } catch (Throwable e) {
@@ -262,7 +274,7 @@ public final class MethodProperty
             }
         }
         try {
-            if ((_valueSetter != null) && _valueSetter.trySet(ctxt, instance, value)) {
+            if (this instanceof Bound b && b.setter.trySet(ctxt, instance, value)) {
                 return instance;
             }
             Object result = _setterReturn.get().invokeExact(instance, value);
